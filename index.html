@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+/* Legacy canvas: bitmap follows devicePixelRatio while canvas.width remains CSS pixels. */
+(function () {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (dpr <= 1) return;
+  var orig = HTMLCanvasElement.prototype.getContext;
+  var descW = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+  var descH = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'height');
+  HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+    var ctx = orig.call(this, type, attrs);
+    if (type !== '2d' || !ctx || this.__cssCanvas) return ctx;
+    this.__cssCanvas = true;
+    var canvas = this;
+    var cssW = descW.get.call(canvas);
+    var cssH = descH.get.call(canvas);
+    var lock = false;
+    var cssBox = /\b(?:w|h)-full\b|\b(?:w|h)-screen\b|\binset-0\b/.test(canvas.className || '') || !!(canvas.style && (canvas.style.width || canvas.style.height));
+    function apply() {
+      if (lock) return;
+      lock = true;
+      descW.set.call(canvas, Math.max(1, Math.round(cssW * dpr)));
+      descH.set.call(canvas, Math.max(1, Math.round(cssH * dpr)));
+      if (!cssBox) {
+        canvas.style.width = cssW + 'px';
+        canvas.style.height = cssH + 'px';
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lock = false;
+    }
+    Object.defineProperty(canvas, 'width', {
+      configurable: true,
+      get: function () { return cssW; },
+      set: function (v) { cssW = Number(v) || 0; apply(); }
+    });
+    Object.defineProperty(canvas, 'height', {
+      configurable: true,
+      get: function () { return cssH; },
+      set: function (v) { cssH = Number(v) || 0; apply(); }
+    });
+    if (cssW && cssH) apply();
+    return ctx;
+  };
+})();
+</script>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rutherford Gold Foil Experiment</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+<style>
+body { font-family: 'Inter', system-ui, sans-serif; background-color: #0f172a; color: #e2e8f0; }
+canvas { background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%); box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #1e293b; }
+::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+.modal-panel { transition: opacity 0.25s ease; }
+.modal-panel [data-modal-panel] { transition: transform 0.25s ease; }
+.quiz-item { margin-bottom: 1.25rem; padding-bottom: 1rem; border-bottom: 1px solid #334155; }
+.quiz-item .q-stem { font-weight: 600; color: #e2e8f0; margin-bottom: 0.5rem; }
+.quiz-options { display: flex; flex-direction: column; gap: 0.4rem; }
+.quiz-options button {
+  text-align: left; padding: 0.5rem 0.75rem; border-radius: 0.5rem;
+  border: 1px solid #475569; background: #1e293b; font-size: 0.875rem; color: #e2e8f0; transition: all 0.15s;
+}
+.quiz-options button:hover { border-color: #6366f1; background: #312e81; }
+.quiz-options button.selected { border-color: #818cf8; background: #3730a3; }
+.quiz-options button.correct { border-color: #16a34a; background: #14532d; }
+.quiz-options button.wrong { border-color: #dc2626; background: #7f1d1d; }
+.quiz-answer { display: none; margin-top: 0.5rem; padding: 0.5rem 0.75rem; background: #0f172a; border-radius: 0.5rem; font-size: 0.85rem; color: #cbd5e1; }
+.quiz-answer.show { display: block; }
+.teach-btn {
+  font-size: 0.75rem; font-weight: 700; padding: 0.4rem 0.7rem; border-radius: 0.5rem;
+  border: 1px solid; transition: background-color 0.15s, color 0.15s;
+}
+</style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+<header class="bg-slate-800 border-b border-slate-700 p-3 sm:p-4 flex flex-wrap justify-between items-center gap-2 shadow-md z-10">
+  <div class="min-w-0">
+    <h1 class="text-xl sm:text-2xl font-bold text-yellow-400">Rutherford Gold Foil Experiment</h1>
+    <p class="text-xs text-slate-400">Alpha-particle scattering model (full-angle chart)</p>
+  </div>
+  <div class="flex flex-wrap gap-1.5 sm:gap-2 items-center">
+    <button id="btn-toggle" type="button" class="bg-green-600 hover:bg-green-500 text-white px-3 py-2 rounded font-medium transition shadow-lg flex items-center text-sm">
+      <span id="btn-icon" class="mr-1.5">▶</span> <span id="btn-text">Start</span>
+    </button>
+    <button id="btn-reset" type="button" class="bg-slate-600 hover:bg-slate-500 text-white px-3 py-2 rounded font-medium transition border border-slate-500 text-sm">Reset</button>
+    <span class="hidden sm:inline text-slate-600 mx-0.5">|</span>
+    <button type="button" id="btn-steps" class="teach-btn border-indigo-400 bg-indigo-900/40 text-indigo-200 hover:bg-indigo-800/60">Steps</button>
+    <button type="button" id="btn-principle" class="teach-btn border-blue-400 bg-blue-900/40 text-blue-200 hover:bg-blue-800/60">Principle</button>
+    <button type="button" id="btn-quiz" class="teach-btn border-violet-400 bg-violet-900/40 text-violet-200 hover:bg-violet-800/60">Quiz</button>
+  </div>
+</header>
+
+<main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+  <div class="relative flex-1 order-1 bg-black flex items-center justify-center overflow-hidden p-4 min-h-0">
+    <div class="absolute top-4 left-4 text-xs text-slate-500 pointer-events-none select-none">
+      <p>Alpha source</p>
+      <div class="w-16 h-1 bg-gradient-to-r from-red-500 to-transparent mt-1"></div>
+    </div>
+    <canvas id="simCanvas" class="rounded-lg border border-slate-700 w-full h-full max-w-5xl max-h-[80vh]"></canvas>
+    <div class="absolute bottom-6 left-6 bg-slate-800/80 backdrop-blur p-3 rounded border border-slate-600 text-xs text-slate-300 max-w-xs pointer-events-none">
+      <p class="mb-1"><span class="text-yellow-400">●</span> <span>Gold nucleus (positive)</span></p>
+      <p class="mb-1"><span class="text-red-400">●</span> <span>Alpha particle</span></p>
+      <p class="italic opacity-70 text-[10px] mt-2">* Electron-screening cutoff applied. Most particles cross empty space between atoms with little force.</p>
+    </div>
+  </div>
+
+  <!-- Scheme C: aside ~300–320px (migrated from illegal lg:w-96) -->
+  <aside class="w-full lg:w-[300px] xl:w-[320px] shrink-0 order-2 bg-slate-800 border-l border-slate-700 flex flex-col shadow-xl z-20 max-h-[45vh] lg:max-h-none">
+    <div class="p-4 sm:p-5 border-b border-slate-700 shrink-0">
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="text-base font-semibold text-white border-l-4 border-blue-500 pl-2">Parameters</h2>
+        <div class="text-xs text-slate-400"><span>Total</span>: <span id="stat-total-count" class="text-white font-mono text-sm">0</span></div>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Emission rate (particles/frame)</label>
+        <input type="range" id="input-rate" min="1" max="15" value="8" class="w-full h-2 bg-slate-600 rounded-lg appearance-none cursor-pointer accent-blue-500">
+        <div class="flex justify-between text-xs text-slate-500 mt-1">
+          <span>Low</span>
+          <span>Max</span>
+        </div>
+      </div>
+    </div>
+    <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+      <div class="bg-slate-900 p-3 sm:p-4 border-b border-slate-700 shrink-0">
+        <h2 class="text-sm font-semibold text-white mb-2 border-l-4 border-green-500 pl-2">Deflection angle (−180° to 180°)</h2>
+        <div class="relative w-full h-36 sm:h-40 bg-slate-800 rounded border border-slate-700 overflow-hidden">
+          <canvas id="chartCanvas" class="w-full h-full block"></canvas>
+          <div class="absolute bottom-1 left-2 text-[10px] text-slate-500">−180°</div>
+          <div class="absolute bottom-1 left-1/2 transform -translate-x-1/2 text-[10px] text-slate-500">0°</div>
+          <div class="absolute bottom-1 right-2 text-[10px] text-slate-500">+180°</div>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 sm:p-5">
+        <h2 class="text-sm font-semibold text-white mb-3 border-l-4 border-purple-500 pl-2 sticky top-0 bg-slate-800 z-10 pb-2">Detailed stats (per 10°)</h2>
+        <div id="distribution-list" class="space-y-3 text-xs pr-2">
+          <div class="text-slate-500 text-center py-4">Waiting for data...</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- Modal: Steps -->
+<div id="modal-steps" class="modal-panel fixed inset-0 z-50 hidden opacity-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="steps-title">
+  <div data-modal-panel class="bg-slate-800 border border-slate-600 rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] scale-95">
+    <div class="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-900/50 rounded-t-lg">
+      <h2 id="steps-title" class="text-xl font-bold text-white">Observation steps</h2>
+      <button type="button" class="text-slate-400 hover:text-white text-2xl leading-none" data-close-modal="modal-steps" aria-label="Close">&times;</button>
+    </div>
+    <ol id="steps-body" class="p-6 overflow-y-auto text-slate-300 space-y-3 list-decimal pl-10 text-sm leading-relaxed"></ol>
+    <div class="p-4 border-t border-slate-700 flex justify-end">
+      <button type="button" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded" data-close-modal="modal-steps">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Principle -->
+<div id="modal-principle" class="modal-panel fixed inset-0 z-50 hidden opacity-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="principle-title">
+  <div data-modal-panel class="bg-slate-800 border border-slate-600 rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] scale-95">
+    <div class="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-900/50 rounded-t-lg">
+      <h2 id="principle-title" class="text-xl font-bold text-white flex items-center"><span class="text-yellow-400 mr-2">★</span><span>Principle</span></h2>
+      <button type="button" class="text-slate-400 hover:text-white text-2xl leading-none" data-close-modal="modal-principle" aria-label="Close">&times;</button>
+    </div>
+    <div id="principle-body" class="p-6 overflow-y-auto text-slate-300 space-y-4 text-sm leading-relaxed"></div>
+    <div class="p-4 border-t border-slate-700 flex justify-end">
+      <button type="button" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded" data-close-modal="modal-principle">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Quiz -->
+<div id="modal-quiz" class="modal-panel fixed inset-0 z-50 hidden opacity-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="quiz-title">
+  <div data-modal-panel class="bg-slate-800 border border-slate-600 rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] scale-95">
+    <div class="p-4 border-b border-slate-700 flex justify-between items-center gap-2 flex-wrap bg-slate-900/50 rounded-t-lg">
+      <h2 id="quiz-title" class="text-xl font-bold text-violet-300">Class quiz</h2>
+      <div class="flex items-center gap-2">
+        <button type="button" id="btn-quiz-answers" class="text-sm font-bold px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500">Show model answers</button>
+        <button type="button" class="text-slate-400 hover:text-white text-2xl leading-none" data-close-modal="modal-quiz" aria-label="Close">&times;</button>
+      </div>
+    </div>
+    <div id="quiz-body" class="p-6 overflow-y-auto text-sm"></div>
+    <div class="p-4 border-t border-slate-700 flex justify-end">
+      <button type="button" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded" data-close-modal="modal-quiz">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const CONFIG = {
+  goldRadius: 2,
+  goldCharge: 800,
+  cutoffRadius: 13,
+  alphaRadius: 1.2,
+  alphaCharge: 1,
+  initialVelocity: 30,
+  timeScale: 0.45,
+  particleLife: 500,
+  maxParticles: 800,
+  physicsSteps: 5
+};
+
+const state = {
+  isRunning: false,
+  particles: [],
+  nuclei: [],
+  stats: {
+    total: 0,
+    binsAbs: new Array(19).fill(0),
+    chartData: new Array(181).fill(0)
+  },
+  emissionRate: 8,
+  canvasWidth: 0,
+  canvasHeight: 0
+};
+
+const quizState = { selections: {}, showAnswers: false };
+
+const texts = {
+  btnStart: 'Start',
+  btnPause: 'Pause',
+  btnContinue: 'Resume',
+  showAnswers: 'Show model answers',
+  hideAnswers: 'Hide model answers',
+  shortHint: 'Operate the sim, then answer briefly.',
+  waitingData: 'Waiting for data...',
+  binGt90: '> 90°',
+  step1: 'Press <strong>Start</strong>, watch the stage: most α particles pass nearly straight between gold nuclei (thin greenish trails). After a few seconds, total count rises and the angle chart should peak near <strong>0°</strong>.',
+  step2: 'Look for <strong>reddish thick trails</strong> and larger deflections. On the list, small-angle bins (e.g. 0–10°) should dominate <code>&gt;90°</code>. Recall: most of the atom is empty space.',
+  step3: 'Move <strong>emission rate</strong> lower then higher and compare how fast totals grow; rate changes flux, not the scattering law itself. Then <strong>Reset</strong>: particles and stats clear, emission stops, rate returns to 8.',
+  step4: 'Link to the principle: why do large-angle / backscatters support a tiny positive nucleus rather than a uniform pudding? Idealizations: 2D sketch, fixed <code>CONFIG</code> force / cutoff, sparse hexagonal nuclei, angle logged on exit, teaching cutoff—not real foil thickness or lab cross-sections.',
+  principleConceptTitle: 'Concept',
+  principleConcept: 'Rutherford’s gold-foil experiment fired fast positive α particles (helium nuclei) at a thin gold foil. Most went nearly straight; some deflected; a very few bounced at large angles. That ruled out a uniform positive “pudding” and supported the <strong>nuclear atom</strong>: positive charge and most mass sit in a tiny nucleus, with mostly empty space around it.',
+  principleMechTitle: 'Mechanism',
+  principleMech: '<ol class="list-decimal pl-5 space-y-2"><li><strong>Coulomb repulsion</strong>: α and gold nuclei are positive; force grows as they approach (teaching $\\propto 1/r^{2}$; this sim adds a cutoff for screening).</li><li><strong>Empty atom</strong>: most trajectories miss the nucleus → weak force → near-forward scatter (green trails, peak near 0°).</li><li><strong>Close encounters</strong>: rare near-hits → large deflections; head-ons can exceed $90^{\\circ}$ (red trails, sparse red chart bars).</li><li><strong>Against the old model</strong>: a smeared-out positive cloud cannot produce such violent large-angle events.</li><li><strong>Idealizations</strong>: 2D canvas; fixed charge / speed / cutoff; sparse multi-nucleus sketch; angle from exit velocity; not a real detector ring or differential cross-section.</li></ol>',
+  principleExampleTitle: 'Everyday example',
+  principleExample: 'Textbook atomic-structure units, science-museum “hit the nucleus” interactives, the conceptual root of later nuclear / accelerator scattering. Do not merge with GM α / β / γ absorption labs, emission-line / level sims, or photoelectric controls.',
+  q1: 'After starting emission for a few seconds, compare trails and the angle chart. Which best matches this sim?',
+  q1a: 'A. Most particles go nearly straight; the chart peaks near 0°',
+  q1b: 'B. Almost every particle immediately backscatters >90°',
+  q1c: 'C. This sim has no angle-distribution chart',
+  q1d: 'D. Particles stick on nuclei and never leave the canvas',
+  q1ans: 'Model answer: A. Matches mostly green trails and the chartData peak near center.',
+  q2: 'After a large total count (e.g. hundreds+), predict which is higher on the list—0–10° or >90°—then check the list.',
+  q2a: 'A. Small-angle % is usually much larger than >90°; large-angle / backscatter is rare',
+  q2b: 'B. >90° is always exactly 50%',
+  q2c: 'C. The list never shows percentages',
+  q2d: 'D. Large angles never occur in this simulation',
+  q2ans: 'Model answer: A. Matches the historical ~1/8000 teaching story and sparse red bars (exact 1/8000 not required).',
+  q3: 'Reset, then run briefly at a low emission rate and at a high rate for similar durations. What is most likely?',
+  q3a: 'A. Higher rate usually grows the total faster; it mainly changes flux, not the nuclear-size conclusion',
+  q3b: 'B. Raising the rate forces every particle to >90°',
+  q3c: 'C. Changing rate deletes all gold nuclei',
+  q3d: 'D. This sim has no emission-rate slider',
+  q3ans: 'Model answer: A. #input-rate → state.emissionRate; CONFIG force parameters stay fixed.',
+  q4: 'After starting and seeing some deflections, in your own words: (1) what large-angle / backscatter supports about the atom; (2) after Reset, what should happen to running state, stats, and emission rate (per this design).',
+  q4ans: 'Model answer: (1) Positive charge / mass concentrated in a tiny nucleus; atom mostly empty; (2) emission stops, stats clear, rate returns to 8.',
+  q5: 'Using this sim’s controls and design, which is most correct?',
+  q5a: 'A. You can fire α particles, change rate, read trails / angle stats, reset, with steps / principle / five quiz items—this is gold-foil scattering and the nuclear atom, not GM absorption, emission spectra, or photoelectric effect',
+  q5b: 'B. It is mainly for measuring double-slit fringe spacing to find λ',
+  q5c: 'C. Reset always deletes all gold nuclei',
+  q5d: 'D. It mainly shows solar Fraunhofer lines matched to H / He',
+  q5ans: 'Model answer: A. Isolates GM / spectra / photoelectric / double-slit; Reset does not delete nuclei layout logic.'
+};
+
+const QUIZ_META = [
+  { id: 'q1', type: 'mc', options: ['a', 'b', 'c', 'd'], correct: 'a' },
+  { id: 'q2', type: 'short' },
+  { id: 'q3', type: 'mc', options: ['a', 'b', 'c', 'd'], correct: 'a' },
+  { id: 'q4', type: 'short' },
+  { id: 'q5', type: 'mc', options: ['a', 'b', 'c', 'd'], correct: 'a' }
+];
+
+function t(key) {
+  return texts[key] || key;
+}
+
+function typesetMath(root) {
+  if (window.MathJax && MathJax.typesetPromise) {
+    MathJax.typesetPromise(root ? [root] : undefined).catch(() => {});
+  }
+}
+
+function renderSteps() {
+  const ol = document.getElementById('steps-body');
+  if (!ol) return;
+  ol.innerHTML = [1, 2, 3, 4].map(n => `<li>${t('step' + n)}</li>`).join('');
+}
+
+function renderPrinciple() {
+  const body = document.getElementById('principle-body');
+  if (!body) return;
+  body.innerHTML = `
+    <section><h3 class="text-lg font-bold text-white mb-2 border-l-4 border-blue-500 pl-2">${t('principleConceptTitle')}</h3><p>${t('principleConcept')}</p></section>
+    <section><h3 class="text-lg font-bold text-white mb-2 border-l-4 border-green-500 pl-2">${t('principleMechTitle')}</h3>${t('principleMech')}</section>
+    <section><h3 class="text-lg font-bold text-white mb-2 border-l-4 border-purple-500 pl-2">${t('principleExampleTitle')}</h3><p>${t('principleExample')}</p></section>
+  `;
+  typesetMath(body);
+}
+
+function renderQuiz() {
+  const body = document.getElementById('quiz-body');
+  if (!body) return;
+  const mkChoice = (qid) => {
+    const meta = QUIZ_META.find(q => q.id === qid);
+    if (!meta || meta.type !== 'mc') return '';
+    return '<div class="grid gap-1.5 mt-1">' + meta.options.map(opt => {
+      const key = qid + opt;
+      return '<label class="flex items-start gap-2 rounded-lg border border-slate-600 p-2 cursor-pointer hover:bg-slate-800/50">' +
+        '<input type="radio" name="' + qid + '" class="mt-0.5">' +
+        '<span class="text-sm">' + t(key) + '</span></label>';
+    }).join('') + '</div>';
+  };
+  const ans = (key) => quizState.showAnswers
+    ? '<div class="mt-2 text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/40 rounded-lg p-2"><strong>Reference answer:</strong> ' + t(key) + '</div>'
+    : '';
+  const layout = [
+    { id: 'q1', mc: true }, { id: 'q2', mc: false }, { id: 'q3', mc: true }, { id: 'q4', mc: false }, { id: 'q5', mc: true }
+  ];
+  body.innerHTML = layout.map((b, idx) =>
+    '<div class="quiz-item" data-quiz="' + b.id + '">' +
+    '<div class="q-stem">Q' + (idx + 1) + '. ' + t(b.id) + '</div>' +
+    (b.mc ? mkChoice(b.id) : '<p class="text-xs text-slate-500 mb-1">' + t('shortHint') + '</p>') +
+    ans(b.id + 'ans') + '</div>'
+  ).join('');
+  const ansBtn = document.getElementById('btn-quiz-answers');
+  if (ansBtn) ansBtn.textContent = quizState.showAnswers ? t('hideAnswers') : t('showAnswers');
+  typesetMath(body);
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove('hidden');
+  requestAnimationFrame(() => {
+    el.classList.remove('opacity-0');
+    const panel = el.querySelector('[data-modal-panel]');
+    if (panel) panel.classList.remove('scale-95');
+  });
+  if (id === 'modal-principle') typesetMath(document.getElementById('principle-body'));
+}
+
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.add('opacity-0');
+  const panel = el.querySelector('[data-modal-panel]');
+  if (panel) panel.classList.add('scale-95');
+  setTimeout(() => el.classList.add('hidden'), 200);
+}
+
+function closeAllModals() {
+  ['modal-steps', 'modal-principle', 'modal-quiz'].forEach(closeModal);
+}
+
+const canvas = document.getElementById('simCanvas');
+const chartCanvas = document.getElementById('chartCanvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+const chartCtx = chartCanvas.getContext('2d');
+const btnToggle = document.getElementById('btn-toggle');
+const btnReset = document.getElementById('btn-reset');
+const inputRate = document.getElementById('input-rate');
+const elDistributionList = document.getElementById('distribution-list');
+const elTotalCount = document.getElementById('stat-total-count');
+
+class Nucleus {
+  constructor(x, y) { this.x = x; this.y = y; }
+  draw(c) {
+    c.beginPath();
+    c.arc(this.x, this.y, CONFIG.cutoffRadius, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255, 215, 0, 0.05)';
+    c.fill();
+    const gradient = c.createRadialGradient(this.x, this.y, 0.5, this.x, this.y, CONFIG.goldRadius * 3);
+    gradient.addColorStop(0, 'rgba(255, 215, 0, 1)');
+    gradient.addColorStop(1, 'rgba(255, 215, 0, 0)');
+    c.beginPath();
+    c.arc(this.x, this.y, CONFIG.goldRadius * 3, 0, Math.PI * 2);
+    c.fillStyle = gradient;
+    c.fill();
+    c.beginPath();
+    c.arc(this.x, this.y, CONFIG.goldRadius, 0, Math.PI * 2);
+    c.fillStyle = '#fbbf24';
+    c.fill();
+  }
+}
+
+class AlphaParticle {
+  constructor(y) {
+    this.x = 0;
+    this.y = y;
+    this.vx = CONFIG.initialVelocity;
+    this.vy = 0;
+    this.trail = [];
+    this.active = true;
+    this.color = `hsl(${Math.random() * 10 + 350}, 90%, 75%)`;
+    this.interacted = false;
+  }
+  update() {
+    if (!this.active) return;
+    const dt = CONFIG.timeScale / CONFIG.physicsSteps;
+    for (let i = 0; i < CONFIG.physicsSteps; i++) {
+      let ax = 0, ay = 0;
+      for (const n of state.nuclei) {
+        const dx = this.x - n.x;
+        const dy = this.y - n.y;
+        const distSq = dx * dx + dy * dy;
+        const cutoffSq = CONFIG.cutoffRadius * CONFIG.cutoffRadius;
+        if (distSq > cutoffSq) continue;
+        if (distSq < 0.5) continue;
+        this.interacted = true;
+        const dist = Math.sqrt(distSq);
+        const force = (CONFIG.goldCharge * CONFIG.alphaCharge) / distSq;
+        ax += (dx / dist) * force;
+        ay += (dy / dist) * force;
+      }
+      this.vx += ax * dt;
+      this.vy += ay * dt;
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+    }
+    const recordChance = this.interacted ? 0.8 : 0.2;
+    if (Math.random() < recordChance) {
+      this.trail.push({ x: this.x, y: this.y });
+      if (this.trail.length > 30) this.trail.shift();
+    }
+    if (this.x > state.canvasWidth || this.x < 0 || this.y > state.canvasHeight || this.y < 0) {
+      this.active = false;
+      this.recordStats();
+    }
+  }
+  draw(c) {
+    if (this.trail.length > 1) {
+      c.beginPath();
+      c.moveTo(this.trail[0].x, this.trail[0].y);
+      for (let p of this.trail) c.lineTo(p.x, p.y);
+      c.strokeStyle = this.interacted ? '#ff4444' : '#4ade80';
+      c.lineWidth = this.interacted ? 1.5 : 0.5;
+      c.globalAlpha = this.interacted ? 0.8 : 0.3;
+      c.stroke();
+      c.globalAlpha = 1.0;
+    }
+    c.beginPath();
+    c.arc(this.x, this.y, CONFIG.alphaRadius, 0, Math.PI * 2);
+    c.fillStyle = '#fff';
+    c.fill();
+  }
+  recordStats() {
+    let angleRad = Math.atan2(this.vy, this.vx);
+    let angleDegSigned = angleRad * (180 / Math.PI);
+    let angleDegAbs = Math.abs(angleDegSigned);
+    state.stats.total++;
+    let binIndex = Math.min(Math.floor(angleDegAbs / 10), 18);
+    state.stats.binsAbs[binIndex]++;
+    if (angleDegSigned >= -180 && angleDegSigned <= 180) {
+      let chartIndex = Math.floor((angleDegSigned + 180) / 2);
+      if (chartIndex >= 0 && chartIndex < state.stats.chartData.length) {
+        state.stats.chartData[chartIndex]++;
+      }
+    }
+  }
+}
+
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width = rect.width;
+  canvas.height = rect.height;
+  state.canvasWidth = rect.width;
+  state.canvasHeight = rect.height;
+  setupNuclei();
+}
+
+function resizeChartCanvas() {
+  const rect = chartCanvas.parentElement.getBoundingClientRect();
+  chartCanvas.width = rect.width;
+  chartCanvas.height = rect.height;
+}
+
+function setupNuclei() {
+  state.nuclei = [];
+  const centerX = state.canvasWidth / 2;
+  const centerY = state.canvasHeight / 2;
+  const spacing = 220;
+  for (let col = -1; col <= 1; col++) {
+    for (let row = -2; row <= 2; row++) {
+      let offsetX = (row % 2 === 0) ? 0 : spacing / 2;
+      state.nuclei.push(new Nucleus(
+        centerX + col * spacing + offsetX,
+        centerY + row * spacing * 0.866
+      ));
+    }
+  }
+}
+
+function spawnParticles() {
+  const rangeY = 600;
+  const centerY = state.canvasHeight / 2;
+  for (let i = 0; i < state.emissionRate; i++) {
+    const y = centerY + (Math.random() - 0.5) * rangeY;
+    state.particles.push(new AlphaParticle(y));
+  }
+}
+
+function update() {
+  state.particles = state.particles.filter(p => p.active);
+  if (state.isRunning && state.particles.length < CONFIG.maxParticles) spawnParticles();
+  state.particles.forEach(p => p.update());
+}
+
+function draw() {
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, state.canvasWidth, state.canvasHeight);
+  state.nuclei.forEach(n => n.draw(ctx));
+  state.particles.forEach(p => p.draw(ctx));
+}
+
+function drawChart() {
+  const w = chartCanvas.width;
+  const h = chartCanvas.height;
+  chartCtx.fillStyle = '#1e293b';
+  chartCtx.fillRect(0, 0, w, h);
+  chartCtx.strokeStyle = '#475569';
+  chartCtx.lineWidth = 1;
+  chartCtx.beginPath();
+  chartCtx.moveTo(0, h - 20);
+  chartCtx.lineTo(w, h - 20);
+  chartCtx.stroke();
+  chartCtx.beginPath();
+  chartCtx.moveTo(w / 2, 0);
+  chartCtx.lineTo(w / 2, h - 20);
+  chartCtx.strokeStyle = '#334155';
+  chartCtx.setLineDash([5, 5]);
+  chartCtx.stroke();
+  chartCtx.setLineDash([]);
+  const data = state.stats.chartData;
+  const maxVal = Math.max(...data, 10);
+  const barWidth = w / data.length;
+  for (let i = 0; i < data.length; i++) {
+    const count = data[i];
+    const barHeight = (count / maxVal) * (h - 40);
+    const x = i * barWidth;
+    const y = h - 20 - barHeight;
+    const distFromCenter = Math.abs(i - 90);
+    if (distFromCenter > 45) chartCtx.fillStyle = '#f87171';
+    else if (distFromCenter > 5) chartCtx.fillStyle = '#fbbf24';
+    else chartCtx.fillStyle = '#4ade80';
+    if (count > 0 && barHeight < 1) chartCtx.fillRect(x, h - 21, barWidth, 1);
+    else chartCtx.fillRect(x, y, barWidth, barHeight);
+  }
+}
+
+function animate() {
+  update();
+  draw();
+  if (state.stats.total % 5 === 0) {
+    updateStatsUI();
+    drawChart();
+  }
+  requestAnimationFrame(animate);
+}
+
+function updateStatsUI() {
+  elTotalCount.innerText = state.stats.total;
+  if (state.stats.total === 0) {
+    elDistributionList.innerHTML = `<div class="text-slate-500 text-center py-4">${t('waitingData')}</div>`;
+    return;
+  }
+  let html = '';
+  const total = state.stats.total > 0 ? state.stats.total : 1;
+  for (let i = 0; i < 10; i++) {
+    let count = 0;
+    let label = '';
+    if (i < 9) {
+      count = state.stats.binsAbs[i];
+      label = `${i * 10}° - ${(i + 1) * 10}°`;
+    } else {
+      for (let j = 9; j < state.stats.binsAbs.length; j++) count += state.stats.binsAbs[j];
+      label = t('binGt90');
+    }
+    const pct = (count / total * 100).toFixed(1);
+    const width = Math.max(pct, 0.5);
+    let barColor = 'bg-green-500';
+    if (i >= 1 && i <= 3) barColor = 'bg-yellow-400';
+    if (i >= 4) barColor = 'bg-red-500';
+    html += `<div>
+      <div class="flex justify-between mb-1 text-[10px] text-slate-400">
+        <span>${label}</span>
+        <span>${count} (${pct}%)</span>
+      </div>
+      <div class="w-full bg-slate-700 rounded-full h-1.5 overflow-hidden">
+        <div class="${barColor} h-1.5 rounded-full transition-all duration-300" style="width: ${width}%"></div>
+      </div>
+    </div>`;
+  }
+  elDistributionList.innerHTML = html;
+}
+
+function syncToggleButton() {
+  const btnText = document.getElementById('btn-text');
+  const btnIcon = document.getElementById('btn-icon');
+  if (state.isRunning) {
+    btnText.textContent = t('btnPause');
+    btnIcon.textContent = '⏸';
+    btnToggle.classList.remove('bg-green-600', 'hover:bg-green-500');
+    btnToggle.classList.add('bg-yellow-600', 'hover:bg-yellow-500');
+  } else {
+    const started = state.stats.total > 0 || state.particles.length > 0;
+    btnText.textContent = started ? t('btnContinue') : t('btnStart');
+    btnIcon.textContent = '▶';
+    btnToggle.classList.remove('bg-yellow-600', 'hover:bg-yellow-500');
+    btnToggle.classList.add('bg-green-600', 'hover:bg-green-500');
+  }
+}
+
+function toggleSim() {
+  state.isRunning = !state.isRunning;
+  syncToggleButton();
+}
+
+function resetSim() {
+  state.particles = [];
+  state.stats.total = 0;
+  state.stats.binsAbs.fill(0);
+  state.stats.chartData.fill(0);
+  state.isRunning = false;
+  state.emissionRate = 8;
+  inputRate.value = '8';
+  syncToggleButton();
+  updateStatsUI();
+  drawChart();
+}
+
+function initTeachingShell() {
+  document.getElementById('btn-steps').addEventListener('click', () => openModal('modal-steps'));
+  document.getElementById('btn-principle').addEventListener('click', () => openModal('modal-principle'));
+  document.getElementById('btn-quiz').addEventListener('click', () => openModal('modal-quiz'));
+  document.getElementById('btn-quiz-answers').addEventListener('click', function () {
+    quizState.showAnswers = !quizState.showAnswers;
+    renderQuiz();
+  });
+  document.querySelectorAll('[data-close-modal]').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+  });
+  ['modal-steps', 'modal-principle', 'modal-quiz'].forEach(id => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', e => { if (e.target === el) closeModal(id); });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeAllModals();
+  });
+}
+
+function init() {
+  resizeCanvas();
+  resizeChartCanvas();
+  window.addEventListener('resize', () => {
+    resizeCanvas();
+    resizeChartCanvas();
+  });
+  setupNuclei();
+  animate();
+  updateStatsUI();
+  btnToggle.addEventListener('click', toggleSim);
+  btnReset.addEventListener('click', resetSim);
+  inputRate.addEventListener('input', e => {
+    state.emissionRate = parseInt(e.target.value, 10);
+  });
+  initTeachingShell();
+  syncToggleButton();
+  renderSteps();
+  renderPrinciple();
+  renderQuiz();
+}
+
+init();
+</script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5f04ee375a964a2588f55b5cc84ff9b3","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
